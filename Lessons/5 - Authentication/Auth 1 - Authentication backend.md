@@ -1,10 +1,18 @@
 # Authentication 1: Authentication backend
 
-In December 2009 a company called RockYou, which made little games and widgets for social networks, was broken into. Thirty-two million accounts walked out the door, and the passwords went with them, because RockYou had stored every single one as plain text. Not hashed, not scrambled, nothing. Just a column in a table, next to the email address. That list is still in circulation, all these years later, as a standard tool for anyone who breaks into things, because people reuse passwords and the list tells you what people actually type. (The most common entry was `123456`. Second place went to `12345`. Humanity, ladies and gentlemen.)
+In December 2009 a company called RockYou, which made little games and widgets for social networks, was hacked, using that SQL injection trick we showed a few lessons ago. The score: 32 million accounts, including the passwords, because RockYou had stored them as plain text. Not hashed, not scrambled, nothing. Just a column in a table, next to the email address. That list is still in circulation, all these years later, as a standard tool for anyone who breaks into things, because people reuse passwords and the list is a good way to learn about what people tend to use as passwords. 
 
-I'm not telling you this to make you pick better passwords, though please do. I'm telling you because your API is about to get a users table, and what you put in it is a decision with consequences that outlive the project. Since React lesson six the login has been theatre: type anything, you're in, and the "user" is a plain object in localStorage that anyone with F12 can edit. I've been saying the real thing comes at the end of the course, and here we are. Two lessons. Today the backend learns who someone is, and learns to refuse everyone it doesn't know. Next lesson the React app catches up and the mock retires.
+(People tend to make bad decisions about passwords. The most common entry was `123456`. Second place went to `12345`.)
 
-This lesson has more explaining in it than the last few, the way the second half of ASP.NET lesson two did. That's on purpose. The code for authentication is maybe two hundred lines and you could paste it from any tutorial. A real project would not write it at all: it would use ASP.NET Core Identity, or leave the login to a provider like Google or Microsoft. We build it by hand, once, so you know what those tools do for you. What matters is the reasoning underneath: why a password is hashed and what a hash even is, what a token proves and what it doesn't, and where a check has to sit before it counts. Get the reasoning wrong and correct code will not save you. At the final assessment you'll be asked to explain your auth flow end to end, out loud, and "I copied it" is not an explanation.
+I'm not telling you this to make you pick better passwords. (Well, actually, I am! _**And turn on 2-factor auth! Especially on you email account!**_)
+
+But I'm also telling you because your API is about to get a users table, and how you handle that is very, very important. Especially these days! Since the React lessons, we have only had a placeholder for the login: type anything and you're in, and the "user" is a plain object in localStorage that anyone can edit.
+
+Today we do it properly, in the backend first. Next lesson we do the React part.
+
+This lesson also has a bit more explaining in it. That's on purpose. The code for authentication is something you can paste from any tutorial, but that's not the point.
+
+In a real project, you actually shouldn't build this by hand: It would be wiser to use ASP.NET Core Identity, or leave the login to a provider like Google or Microsoft. We build it by hand, so you know what those tools do for you. What matters is the reasoning underneath: why a password is hashed and what a hash even is, what a token proves and what it doesn't, and where in the code you have to check it. You have to understand this subject to make better security and authentication decisions in the future.
 
 ## What changes this lesson
 
@@ -40,42 +48,69 @@ Catalog.Api/
   tags.rest                   (same)
 ```
 
-One new entity, one migration, two new packages, and a whole new slice from model to controller. And once again `ClientApp` is not in the tree. One warning about that up front: by the end of this lesson the API refuses every request without a valid token, and the React app has no idea what a token is. So from the moment you lock the doors until next lesson, the frontend shows its error state. That is expected, not broken, and it's the same gap we had between ASP.NET lessons one and three, when the backend existed and the frontend hadn't heard about it yet.
+All of it in the backend. One warning about that before you start implementing this in your project: by the end of this lesson, the API refuses every request without a valid token, and the React app still has no idea what a token is. So until the next lesson, the  frontend shows its error state.
 
-## 1. Two questions
+## 1. Authentication vs Authorization
 
-Every request that reaches a server holding anything worth protecting has to answer two questions. Who are you? And, given who you are, are you allowed to do this? The first is authentication and the second is authorization. They sound alike, they get confused constantly (the status code for the first one is literally named `Unauthorized`, a naming accident we filed away in ASP.NET lesson six), but they're different jobs done at different moments.
+Every request that reaches a server holding anything worth protecting has to answer two questions. Who are you? And are you allowed to do this? The first is authentication and the second is authorization. It sounds the same, so they get confused constantly, but they're different jobs done at different moments.
 
-Authentication happens once, at login. You prove you are who you say, usually with a password, and the server is convinced. The trouble is that HTTP has no memory. The request that fetches the products after you log in is a complete stranger to the request that logged you in. The server has no idea they came from the same person. So the proof has to travel with every single request, and that's what a token is: a small note, signed by the server, that says "I checked, this is frodo". The client shows the note, the server checks the signature, and the "who are you?" is answered without a password ever crossing the wire again.
+Authentication happens once, at login. You prove that you are who you say, usually with a password. The trouble is that HTTP has no memory. So the proof of your identity has to travel with every single request. That's what a token is: a small note, signed by the server, that says "I checked, this is frodo". The client shows the note, the server checks the signature, and the "who are you?" is answered without needing the password again.
 
-Authorization happens every request, after that. Once the server knows it's frodo, it can decide whether frodo may delete a product. That is a rule, and the rule needs something to go on. In your project case that something is the role: the desk, the committee, whatever your case calls the one role above member. So the role travels in the note as well.
+Authorization happens every request, after authentication. Once the server knows it's frodo, it can decide if frodo may delete a product. That is a rule, and to make writing those rules easier, we need roles: the quartermaster, the committee, whatever your case calls the one role above member. So the role is part of the token as well.
 
-Here's the plan for today, in the order we build it. Store users so a password can be checked, without storing the password. Check it at login and hand back a token. Require the token on every other request. And put the role in the token, so the second question can be answered too.
+Here's the plan for today:
+1. Store users so a password can be checked, without storing the password.
+2. Check it at login and hand back a token.
+3. Require the token on every other request.
+4. And put the role in the token, so we can have specific rules for things.
 
-In the request pipeline from ASP.NET lesson six, those two questions get their own stations, right between CORS and the controllers:
+In the request pipeline, those things questions get their own spot, right between CORS and the controllers:
 
+```mermaid
+%%{init: {"flowchart": {"rankSpacing": 25}}}%%
+flowchart TD
+    req([request]) --> exc[UseExceptionHandler]
+    exc --> cors[UseCors]
+    cors --> authn["UseAuthentication<br/>(who is this?)"]
+    authn --> authz["UseAuthorization<br/>(allow this?)"]
+    authz --> ctrl[Controller]
+    ctrl -.-> more[". . ."]
+
+    classDef added stroke-width:3px
+    classDef plain fill:none,stroke:none
+    class authn,authz added
+    class more plain
 ```
-request  ->  UseExceptionHandler  ->  UseCors  ->  UseAuthentication  ->  UseAuthorization  ->  Controller  ->  ...
-                                                    (who is this?)         (may they?)
-```
-
-Between CORS and the controllers there has been room all block. Today we use it.
 
 ## 2. Storing passwords without storing passwords
 
-Start from the RockYou question. Suppose your database leaks. What do you want the attacker to find in the password column?
+Think about that RockYou hack. Suppose your database leaks. What do you want the attacker to find in the password column?
 
-Not the password, obviously. The next idea most people have is "encrypt it", and it is the wrong idea for a reason worth understanding. Encryption is reversible by design: there's a key, and whoever has the key gets the password back. That key has to live on your server, where the database also lives, so an attacker who has one usually has the other. But look at what the server actually needs to do with a password. It never needs to know it. It only ever needs to answer one question: does what the user just typed match what they typed when they registered? For that, you don't need the password back. You need a fingerprint of it.
+Not the password, obviously. The next idea most people have is "encrypt it", but that is the wrong idea for a reason worth understanding. Encryption is _reversible_ by design: there's a key, and whoever has the key gets the password back. That key has to live on your server, where the database also lives, so an attacker who has one usually has the other. But look at what the server actually needs to do with a password. It never needs to know it. It only ever needs to answer one question:
+
+_Does what the user just typed match what they typed when they registered?_
+
+For that, you don't need the password back. You need a fingerprint of it.
 
 That's a hash. A hash function takes any input and produces a fixed-size scramble, with two properties that matter here. The same input always gives the same output, and there's no way back: from the scramble you cannot work out the input, except by guessing inputs and checking. So at registration we hash the password and store the hash. At login we hash whatever was typed and compare the two hashes. The plain password exists in memory for a few milliseconds, twice, and is never written anywhere.
 
-Except that a plain hash, like SHA-256, is not good enough on its own, and RockYou's successors learned that the hard way. Two problems.
+Except that a plain hash, like SHA-256, is not good enough on its own, and RockYou's successors also learned that the hard way. Two problems.
 
-Hashing is fast. That's a feature everywhere else in computing, and a bug here. A modern graphics card computes billions of SHA-256 hashes per second, so "guess inputs and check" is a perfectly good plan: take the RockYou list, hash every entry, compare against your leaked column, and most of your users fall in seconds.
+### Problem 1
 
-And the same password gives the same hash for everyone. If forty thousand users share one hash, an attacker doesn't need to crack it to know it's `123456`. Worse, the hashes of every common password can be computed once, in advance, and looked up.
+Hashing is fast. That's a feature everywhere else in computing, but here it's a bug. A modern graphics card can compute billions of SHA-256 hashes per second, so for a hacker, "just guess passwords and check every hash" is a perfectly good plan: take the RockYou list, hash every entry, compare against the hashes in your leaked database, and most of your users now have a problem.
 
-The fixes for both have been known for decades, and the algorithm we use, bcrypt, does both for us. Against the second problem, a salt: a random string, different for every user, mixed into the password before hashing, so two users with the same password get two different hashes and precomputed tables are useless. Against the first, deliberate slowness: bcrypt runs its work in rounds, and the number of rounds is a setting, so hashing one password takes about a tenth of a second. Nobody notices a tenth of a second at login. An attacker trying a billion guesses notices three years.
+### Problem 2
+
+And if you do it like this, the same password will give the same hash for every user. If forty thousand users share one hash, an attacker doesn't need to crack it to know it's `123456`. Worse, the hashes of every common password can be computed once, in advance, and looked up.
+
+### Fixes
+
+The fixes for both have been known for decades, and the algorithm we use, bcrypt, does both for us. 
+
+First: deliberate slowness: bcrypt runs its work in rounds, and the number of rounds is a setting, so hashing one password takes about a tenth of a second. Nobody notices a tenth of a second at login. An attacker trying a billion guesses notices three years.
+
+Second: we will use **a salt**: a random string, different for every user, mixed into the password before hashing, so two users with the same password get two different hashes and precomputed tables are useless.
 
 Here's what a bcrypt hash looks like. I made this one earlier:
 
@@ -83,16 +118,16 @@ Here's what a bcrypt hash looks like. I made this one earlier:
 $2a$11$Vk3M2qPyDh8XwF1nLc6rOeK9dJ5HtBmYQx7ZaRfGsWpNjUvCiEoLm
 ```
 
-Everything is in that one string. `$2a$` names the algorithm, `11` is the cost (2 to the power 11 rounds, so 2048), the next 22 characters are the salt, and the rest is the hash. So there's no separate salt column to manage and nothing to remember: store the string, and at login the library reads the salt and the cost back out of it and does the same work again.
+Everything is in that one string. `$2a$` names the algorithm, `11` is the cost (2<sup>11</sup>, so 2048 rounds), the next 22 characters are the salt, and the rest is the hash. So there's no separate salt column to manage and nothing to remember: store the string, and at login the library reads the salt and the cost back out of it and does the same work again.
 
-The library is `BCrypt.Net-Next`, and the whole of it, for our purposes, is two calls.
+The library is `BCrypt.Net-Next`, we use it with just two calls.
 
 ```csharp
 var hash = BCrypt.Net.BCrypt.HashPassword(password);   // at register
 var valid = BCrypt.Net.BCrypt.Verify(password, hash);  // at login
 ```
 
-`HashPassword` generates the salt, does the rounds, and returns the string. `Verify` takes a typed password and a stored hash and answers `true` or `false`. That's the entire surface. The hard part of password storage is knowing why, and now you do.
+`HashPassword` generates the salt, does the rounds, and returns the string. `Verify` takes a typed password and a stored hash and answers `true` or `false`. That's it. The hard part of password storage is understanding why, and now you do.
 
 > 🎓 In `Catalog.Api`, add the package:
 
@@ -102,7 +137,7 @@ dotnet add package BCrypt.Net-Next --version 4.0.*
 
 ## 3. The user
 
-Now the entity that holds those hashes. It's an entity like any other, with one rule on top: the column is called `PasswordHash`, on purpose, so nobody reading the code six months from now wonders what's in it.
+Now the entity that holds those hashes. It's an entity like any other, but the naming is extra important: the column is called `PasswordHash`, on purpose, so nobody reading the code six months from now wonders what's in it.
 
 > 🎓 Create `Models/User.cs`:
 
@@ -118,7 +153,7 @@ public class User : IEntity
 }
 ```
 
-`Role` is the answer to the second question from section one, stored as plain text. Every user is a `"member"` unless someone says otherwise, and in our catalog the one role above it is `"manager"`. (A string rather than an enum, because it goes into a token as text anyway and comes back out as text. Keep it boring.) In your project, `"manager"` becomes whatever your case calls its role.
+`Role` is stored as plain text. Every user is a `"member"` by default, and in our catalog the one role above it is `"manager"`. (A string rather than an enum, because it goes into a token as text anyway and comes back out as text. Keep it boring.) In your project, `"manager"` becomes whatever your case calls its role.
 
 ### The table, and a rule the database enforces
 
@@ -146,7 +181,7 @@ public class AppDbContext : DbContext
 }
 ```
 
-The `Users` set you've seen three times before. The `OnModelCreating` method is where you tell Entity Framework things it can't guess from the class, and the thing here is that two users may never share a username. Our service will check that too, in a minute, the way the tag service checks for a duplicate name. But a check in code can be raced (two registrations for `frodo` arriving in the same millisecond), and a unique index in the database cannot. The index is the rule. The service check is there to give a polite answer before the database has to give a rude one.
+We added a `DbSet` for `User`. The `OnModelCreating` method is where you tell Entity Framework things it can't guess from the class. In this case: two users may never share a username. Our service will check that too, in a minute, the way the tag service checks for a duplicate name. But a check in code can be _raced_ (two registrations for `frodo` arriving in the same millisecond), but a unique index in the database cannot. The index is the rule. The service check is there to give a polite answer before the database has to give a rude one.
 
 > 🎓 Add the migration and apply it (stop the backend first if it's still running):
 
@@ -159,7 +194,7 @@ No reset this time. Nothing about the existing tables changed, we only added one
 
 ### Two users to start with
 
-The seeder has one `AnyAsync` check at the top, on products, and it returns early when they exist. That was fine while the seeder owned one family of tables, and it would silently skip our users now, because the products are already there. So the seeder gets two guarded halves instead of one.
+The seeder only had one `AnyAsync` check at the top, on products, and it returns early when they exist. Now we need to add another part, with a separate check, for the users.
 
 > 🎓 Rewrite `Data/SeedData.cs`:
 
@@ -236,15 +271,15 @@ public static class SeedData
 }
 ```
 
-The catalog half is ASP.NET lesson seven's seeder, moved into a method of its own and otherwise untouched. The users half is new: a manager and a member, and notice the passwords are hashed right here in the seed, with the same call the service will use. The plain text exists in this file, which is fine for a demo (and for your project's seed, where your instructor needs to be able to log in as the desk) and is exactly the kind of thing you'd strip out before anything went near the internet.
+The catalog half is the same, but moved into a method of its own. The users half is new: a manager and a member, and notice the passwords are hashed right here in the seed, with the same call the service will use. The plain text exists in this file, which is fine for a demo (and for your project's seed, where your instructor needs to be able to log in as the desk) but it is still the kind of thing you'd strip out for a production version of the code.
 
 > 🎓 Run the app once to seed, then stop it. Open `catalog.db` and look at the new `Users` table. Two rows, and in the `PasswordHash` column, two strings starting with `$2a$11$` that look nothing like `youshallnotpass`.
 
-(If start-up felt a hair slower than usual, that was bcrypt, doing its 2048 rounds twice. The slowness that makes it safe, felt once.)
+(If start-up felt a bit slower than usual, that was bcrypt, doing its 2048 rounds twice. The slowness that makes it safe.)
 
 ### The first repository with a method of its own
 
-Login has to find a user by username. The generic repository finds by id, and `FindAsync` takes any predicate, so `AuthService` could call `FindAsync(u => u.Username == ...)` itself and pick the first result. But register and login both need this query, and a query that's used in two places should have a name and one home. So the users get a repository of their own, and it's smaller than you'd fear: everything generic is inherited, and the one extra query is added on top.
+Login has to find a user by username. The generic repository finds by id, and `FindAsync` takes any predicate, so `AuthService` could call `FindAsync(u => u.Username == ...)` itself and pick the first result. But register and login both need this query, and a query that's used in two places should have a name and one home. So the users get a repository of their own, but it's smal: everything generic is inherited, and the one extra query is added on top.
 
 > 🎓 Create `Repositories/IUserRepository.cs`:
 
@@ -319,13 +354,13 @@ public record AuthResponseDto
 }
 ```
 
-Read the differences, because they're the point. The register DTO carries the password policy as annotations, so `[ApiController]` refuses a seven-character password before our code sees it, the way it refused the nameless tag. The login DTO carries `[Required]` and nothing else, so a failed login can never explain the password rules to whoever is trying them. The response DTO is a token and nothing else. And there's no DTO anywhere with a `Role` in it: you don't get to tell the server what your role is, the server tells you.
+Read the differences, because they make the point clear. The register DTO carries the password policy as annotations, so `[ApiController]` refuses a seven-character password before our code sees it, the way it refused the nameless tag. The login DTO carries `[Required]` and nothing else, so a failed login can never explain the password rules to whoever is trying them. The response DTO is a token and nothing else. And there's no DTO anywhere with a `Role` in it: you don't get to tell the server what your role is, the server tells you.
 
 Nowhere in these three shapes, or in any DTO in this project, does the hash appear, and that is a rule, not a coincidence.
 
 ### One more exception
 
-A wrong password is a `401`, and ASP.NET lesson six's table said `401` arrives today. It's the same move as the `409` in ASP.NET lesson seven.
+A wrong password is a `401`. We'll do the same thing as we did for the `409`.
 
 > 🎓 Add one member to `Exceptions/AppException.cs`, below `ConflictException`:
 
@@ -337,11 +372,11 @@ public class UnauthorizedException : AppException
 }
 ```
 
-Four lines, and the handler from ASP.NET lesson six turns it into a clean `401` with our message as the problem-details title. You might wonder why a failed login is an exception and not a `null`, when a missing product is a `null`. The `null` convention means "there's no resource at that id", and a failed login is not that. It's a refusal, with a message meant for the client, and the exception family is how a message reaches the client.
+You might wonder why a failed login is an exception and not a `null`, when a missing product is a `null`. The `null` convention means "there's no resource at that id", and a failed login is not that. It's a refusal, with a message meant for the client, and that's why we need an exception.
 
 ### The token service
 
-Making a token is its own job, so it gets its own class, and `AuthService` gets to stay about credentials. Treat this one as a sealed box for the next ten minutes. We open it in section five, once you've held a real token in your hands.
+Making a token is its own job, so it gets its own class, and `AuthService` gets to stay about credentials. We'll explain all these additions in a moment, once it all works.
 
 > 🎓 In `Catalog.Api`, add the token package:
 
@@ -411,7 +446,7 @@ public class TokenService : ITokenService
 }
 ```
 
-For now, read the shape: three claims, which is token-speak for facts about the user (who, by id and by name, and which role), a key from configuration, an expiry, a signature. The `?? throw` is ASP.NET lesson three's fail-fast again. A missing signing key should give a clear error, not produce tokens nobody can verify.
+For now, just read the shape: three claims, which is token-speak for facts about the user (who, by id and by name, and which role), a key from configuration, an expiry, a signature. The `?? throw` is ASP.NET lesson three's fail-fast again. A missing signing key should give a clear error, not produce tokens nobody can verify.
 
 > 🎓 Give it the configuration it's asking for. Add a `Jwt` section to `appsettings.json`, next to `Frontend`:
 
@@ -422,7 +457,7 @@ For now, read the shape: three claims, which is token-speak for facts about the 
 }
 ```
 
-The key needs at least 32 characters, because the signing algorithm wants 256 bits of it. A key in `appsettings.json` is fine for a course project on localhost and wrong for anything else, and where a real key lives is next lesson's business. Sixty minutes is long enough to get work done and short enough that you'll see a token expire on you at some point while you're working on the project, which is instructive.
+The key needs at least 32 characters, because the signing algorithm wants 256 bits of it. A key in `appsettings.json` is fine for our demo project on localhost but wrong for anything else, and where a real key lives is something for next lesson. Sixty minutes is long enough to get work done and short enough that you'll see a token expire on you at some point while you're working on the project, which is instructive.
 
 ### The auth service
 
@@ -489,7 +524,7 @@ public class AuthService : IAuthService
 
 Two methods, and section two's two calls, each in the one place it belongs. `RegisterAsync` checks the username, hashes the password, saves. `LoginAsync` finds the user, verifies the password against the stored hash, and if both hold, asks the token service for a token. Notice what `RegisterAsync` doesn't set: the role. A new account is a member, because the model says so, and the only way to become a manager is for someone with database access to say so. That's the correct amount of trust to put in a registration form, which is none.
 
-Look at the login's one `if` a moment longer. An unknown username and a wrong password get the same message, on purpose. "No such user" would tell whoever is knocking which usernames exist, and that is half of a break-in handed over for free. One message, one status, whichever half was wrong.
+Look at the login's one `if`. An unknown username and a wrong password get the same message, on purpose. "No such user" would tell whoever is knocking which usernames exist, and that is half of a break-in handed over for free. One message, one status, whichever half was wrong.
 
 ### The controller
 
@@ -552,8 +587,8 @@ POST {{baseUrl}}/api/auth/register
 Content-Type: application/json
 
 {
-  "username": "samwise",
-  "password": "po-ta-toes"
+  "username": "gollem",
+  "password": "precioussssss"
 }
 
 ### Login
@@ -562,12 +597,12 @@ POST {{baseUrl}}/api/auth/login
 Content-Type: application/json
 
 {
-  "username": "samwise",
-  "password": "po-ta-toes"
+  "username": "gollem",
+  "password": "precioussssss"
 }
 ```
 
-The `# @name login` line is new. It gives the request a name, and in section six the name is how other requests in a file get at this one's answer.
+The `# @name login` line is something new. It gives the request a name, which we can use later. It's how other requests in a file can use this one's answer.
 
 > 🎓 Start the app with `dotnet watch`, and send the requests in order.
 
@@ -579,11 +614,11 @@ Register: `204 No Content`. Nothing to see, exactly as designed. Login: `200 OK`
 }
 ```
 
-Yours is longer, and different. That's a JSON Web Token, and it's the thing the rest of the course runs on. Before we look inside it, break the login a few ways.
+Yours is longer, and different. That's a JSON Web Token. Before we look inside it, let's try to break the login in a few ways.
 
-> 🎓 Send Register a second time, unchanged. `409 Conflict`, "That username is taken." Now change the login's password to `potatoes` and send it: `401 Unauthorized`, "Invalid username or password." Change the username to `samwis` instead, password back to `po-ta-toes`: the same `401`, the same sentence. Put the username back to `samwise` and send Login once more, so the last answer is a token again. Then try to register `pippin` with the password `pip`: `400`, and the framework's message names the length rule, because the register DTO is allowed to.
+> 🎓 Send Register a second time, unchanged. `409 Conflict`, "That username is taken." Now change the login's password to `potatoes` and send it: `401 Unauthorized`, "Invalid username or password." Change the username to `samwis` instead, password back to `precioussssss`: the same `401`, the same sentence. Put the username back to `gollem` and send Login once more, so the last answer is a token again. Then try to register `pippin` with the password `pip`: `400`, and the framework's message names the length rule, because the register DTO is allowed to.
 
-> 🎓 One more, and it's the one to remember. Register `pippin` properly, also with the password `po-ta-toes`, and open the `Users` table. Samwise and Pippin have the same password and completely different hashes. That's the salt at work. Their rows tell an attacker nothing about each other.
+> 🎓 One more, and it's the one to remember. Register `pippin` properly, also with the password `precioussssss`, and open the `Users` table. gollem and Pippin have the same password and completely different hashes. That's the salt at work. Their rows tell an attacker nothing about each other.
 
 ## 5. What did we just hand out?
 
@@ -594,7 +629,7 @@ eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9 . eyJzdWIiOiIzIiwidW5pcXVlX25hbWUiOiJz... .
              header                                  payload                                       signature
 ```
 
-> 🎓 Go to https://jwt.io and paste your token into the decoder. (A development token from your own laptop is fine to paste there. A token from a real system is not, ever. It is a key to that system.)
+> 🎓 Go to https://jwt.io and paste your token into the decoder. **(A development token from your own laptop is fine to paste there. A token from a real system is not fine, ever. It is a key to that system. Don't share it anywhere!)**
 
 The first two parts decode into plain JSON. The header says how the token is signed. The payload is our three claims and an expiry:
 
@@ -608,15 +643,15 @@ The first two parts decode into plain JSON. The header says how the token is sig
 ```json
 {
   "sub": "3",
-  "unique_name": "samwise",
+  "unique_name": "gollem",
   "role": "member",
   "exp": 1796292000
 }
 ```
 
-Two things to take from that. The names are the ones we wrote in `TokenService`, and they're short on purpose: `sub` is the standard name for the subject, the one the token is about, and here that's the user's id. And `exp` is a number of seconds since 1970, one hour after you logged in.
+The names are the ones we wrote in `TokenService`, and they're short on purpose: `sub` is the standard name for the subject, the one the token is about, and here that's the user's id. And `exp` is a number of seconds since 1970, one hour after you logged in.
 
-Now the part that matters. Those two parts are base64url, which is an encoding, not encryption. Anyone holding the token can read every claim in it, no key required. So a token never carries a secret: no password, no hash, nothing you wouldn't put on a postcard. It carries facts the server is willing to state about you.
+Those two parts are base64url, which is an encoding, not encryption. Anyone holding the token can read every claim in it, no key required. So a token never carries a secret: no password, no hash, nothing you wouldn't put on a postcard. It carries facts the server is willing to state about you.
 
 What stops someone from changing those facts is the third part. The signature is a hash (the same idea as section two, wearing different clothes) of the header and the payload, mixed with the server's key. The server, and only the server, has the key, so only the server can produce a valid signature for a given payload. Change one character of the payload and the signature no longer matches. Anyone can read a token. Nobody can edit one, and nobody can make one up.
 
@@ -630,7 +665,7 @@ And the flip side. Because the server keeps no list, a token cannot be cancelled
 
 ## 6. Locking the doors
 
-We have a way to make tokens. Now the API has to demand them. That's the package from section four doing its other job: it reads the `Authorization` header off every request, checks the signature and the expiry, and if both hold, turns the claims back into a user the rest of the pipeline can see.
+We have a way to make tokens. Now the API has to demand them. That's the package (that we installed in section 4) doing its other job: it reads the `Authorization` header off every request, checks the signature and the expiry, and if both hold, turns the claims back into a user the rest of the pipeline can see.
 
 > 🎓 In `Program.cs`, add three `using` lines at the top:
 
@@ -725,7 +760,7 @@ Authorization: Bearer {{login.response.body.$.token}}
 
 > 🎓 And one experiment, because you should see the signature earn its keep. In `Get all products`, replace the `{{login.response.body.$.token}}` with a token pasted in by hand, from your login response. Send it: `200`. Now change one character somewhere in the middle part, the payload, and send again.
 
-`401`. Chances are the payload still decodes into a perfectly plausible user if you paste it into jwt.io, and the server won't have it, because the signature was computed over the original and doesn't match this one. Or take samwise's token from `auth.rest`, change `member` to `manager` on jwt.io's JWT Encoder tab, and send the token it builds for you: the same refusal, because jwt.io signed it with its own key and only our key counts. Anyone can read a token. Nobody can edit one.
+`401`. Chances are the payload still decodes into a perfectly plausible user if you paste it into jwt.io, and the server won't have it, because the signature was computed over the original and doesn't match this one. Or take gollem's token from `auth.rest`, change `member` to `manager` on jwt.io's JWT Encoder tab, and send the token it builds for you: the same refusal, because jwt.io signed it with its own key and only our key counts. Anyone can read a token. Nobody can edit one.
 
 > 🎓 Put the request back the way it was. Then start the frontend, if it isn't running, and open the React app in your browser.
 
@@ -747,9 +782,9 @@ public async Task<IActionResult> Delete(int id)
 
 `403 Forbidden`. ASP.NET lesson six's table called it "I know who you are, and no". The middleware read frodo's token, knew exactly who he was, found `role: member`, and the authorization station refused. Not a `401`: frodo is authenticated fine. He just is not allowed.
 
-> 🎓 Log back in as gandalf and send the same delete: `204 No Content`.
+> 🎓 Log back in as `gandalf` and send the same delete: `204 No Content`.
 
-Follow the role's whole path once, because it's the thing to be able to explain. It started in the seed, went into the database, came out at login inside a signed token, was read back by the middleware on the delete, and was checked against the attribute. At no point did the client get a say. Frodo's browser could claim to be a manager all day, the way the mock lets you claim anything, and the API would check the token and say no.
+Follow the role's whole path once, because it's the thing to be able to explain. It started in the seed, went into the database, came out at login inside a signed token, was read back by the middleware on the delete, and was checked against the attribute. At no point did the client get a say. frodo's browser could claim to be a manager all day, the way the mock lets you claim anything, and the API would check the token and say no.
 
 One thing to know for your project. `[Authorize(Roles = ...)]` covers rules of the form "only the role may call this", and most case rules are not that simple. "The owner, or the desk, may change this record" needs the caller's id and role next to the record, inside the service, where the record is. The controller reads them from the claims the middleware restored and hands them down like any other parameter:
 
@@ -768,7 +803,7 @@ The catalog has no owned records, so we don't build that rule today. Your case d
 
 The API now knows its users, keeps their passwords in a form that's worthless to a thief, hands out tokens it can verify and nobody can forge, and turns strangers away at the door. Every rule about who may do what has something solid to stand on. That's the backend half of authentication, and it is the half that has to be right.
 
-Next lesson is the browser's half, and it starts by retiring the mock from React lesson six. A real login page that calls `api/auth/login`, a token to keep (where to keep it is a decision with an attack attached, called cross-site scripting), and a promise from ASP.NET lesson three coming due: because every request flows through the api modules and their shared plumbing, teaching them all to carry the token is a change in one place. Then the UI starts using the role, hiding the delete button from frodo the way the API already refuses him, and the protected routes become real. That lesson also pays a debt from ASP.NET lesson three: what CORS actually is, and why your backend had to opt in back in ASP.NET lesson three. And it closes with a recap of every security pitfall we've met, and where each one was covered, so you can walk through the whole flow, end to end, out loud. Which is exactly what you'll be asked to do.
+Next lesson is the browser's half, and it starts by retiring the mock from React lesson six. We''ll add a real login page that calls `api/auth/login`. Because every request already flows through the api modules and their shared plumbing, teaching them all to carry the token is a change in one place. Then the UI can start using the role, hiding the delete button from Gollem the way the API already refuses him, and the protected routes become real.
 
 ## Resources
 
