@@ -1,10 +1,10 @@
-# Authentication 1: Authentication backend
+# Authentication 1: backend
 
 In December 2009 a company called RockYou, which made little games and widgets for social networks, was hacked, using that SQL injection trick we showed a few lessons ago. The score: 32 million accounts, including the passwords, because RockYou had stored them as plain text. Not hashed, not scrambled, nothing. Just a column in a table, next to the email address. That list is still in circulation, all these years later, as a standard tool for anyone who breaks into things, because people reuse passwords and the list is a good way to learn about what people tend to use as passwords. 
 
 (People tend to make bad decisions about passwords. The most common entry was `123456`. Second place went to `12345`.)
 
-I'm not telling you this to make you pick better passwords. (Well, actually, I am! _**And turn on 2-factor auth! Especially on you email account!**_)
+I'm not telling you this to make you pick better passwords. (Well, actually, I am! _**And turn on 2-factor auth! Especially on your email account!**_)
 
 But I'm also telling you because your API is about to get a users table, and how you handle that is very, very important. Especially these days! Since the React lessons, we have only had a placeholder for the login: type anything and you're in, and the "user" is a plain object in localStorage that anyone can edit.
 
@@ -48,7 +48,7 @@ Catalog.Api/
   tags.rest                   (same)
 ```
 
-All of it in the backend. One warning about that before you start implementing this in your project: by the end of this lesson, the API refuses every request without a valid token, and the React app still has no idea what a token is. So until the next lesson, the  frontend shows its error state.
+All of it in the backend. One warning about that before you start implementing this in your project: by the end of this lesson, the API refuses every request without a valid token, and the React app still has no idea what a token is. So until the next lesson, the frontend shows its error state.
 
 ## 1. Authentication vs Authorization
 
@@ -64,7 +64,7 @@ Here's the plan for today:
 3. Require the token on every other request.
 4. And put the role in the token, so we can have specific rules for things.
 
-In the request pipeline, those things questions get their own spot, right between CORS and the controllers:
+In the request pipeline, those two questions get their own spot, right between CORS and the controllers:
 
 ```mermaid
 %%{init: {"flowchart": {"rankSpacing": 25}}}%%
@@ -279,7 +279,7 @@ The catalog half is the same, but moved into a method of its own. The users half
 
 ### The first repository with a method of its own
 
-Login has to find a user by username. The generic repository finds by id, and `FindAsync` takes any predicate, so `AuthService` could call `FindAsync(u => u.Username == ...)` itself and pick the first result. But register and login both need this query, and a query that's used in two places should have a name and one home. So the users get a repository of their own, but it's smal: everything generic is inherited, and the one extra query is added on top.
+Login has to find a user by username. The generic repository finds by id, and `FindAsync` takes any predicate, so `AuthService` could call `FindAsync(u => u.Username == ...)` itself and pick the first result. But register and login both need this query, and a query that's used in two places should have a name and one home. So the users get a repository of their own, but it's small: everything generic is inherited, and the one extra query is added on top.
 
 > 🎓 Create `Repositories/IUserRepository.cs`:
 
@@ -311,7 +311,7 @@ public class UserRepository : Repository<User>, IUserRepository
 }
 ```
 
-`Repository<User>` does all the usual work, and `GetByUsernameAsync` rides on the inherited `FindAsync`, so `Repository.cs` itself does not change. This is the shape for any entity that needs a query of its own, and it's the first time in the course we've needed it.
+`Repository<User>` does all the usual work, and `GetByUsernameAsync` uses the inherited `FindAsync`, so `Repository.cs` itself does not change. This is the shape for any entity that needs a query of its own, and it's the first time in the course we've needed it.
 
 One thing we're deliberately not building: a `UsersController`. There is no `GET api/users`, and there will not be. Nothing in the app needs a list of accounts, and not building the endpoint is the cheapest possible way to never leak one.
 
@@ -446,7 +446,7 @@ public class TokenService : ITokenService
 }
 ```
 
-For now, just read the shape: three claims, which is token-speak for facts about the user (who, by id and by name, and which role), a key from configuration, an expiry, a signature. The `?? throw` is ASP.NET lesson three's fail-fast again. A missing signing key should give a clear error, not produce tokens nobody can verify.
+For now, just read the shape: three claims, which is token-speak for facts about the user (who, by id and by name, and which role), a key from configuration, an expiry, a signature. The `?? throw` is the fail-fast pattern again. A missing signing key should give a clear error, not produce tokens nobody can verify.
 
 > 🎓 Give it the configuration it's asking for. Add a `Jwt` section to `appsettings.json`, next to `Frontend`:
 
@@ -561,7 +561,7 @@ public class AuthController : ControllerBase
 }
 ```
 
-Thin, as a controller should be. One thing is different from every create you've written: `Register` answers `204 No Content` instead of `201 Created`. A `201` wants a location, an address where the new thing can be fetched, and we decided in section three that there is no such address for a user. So: it worked, nothing to show you, `204`.
+Thin, as a controller should be. One thing is different from every create we've written: `Register` answers `204 No Content` instead of `201 Created`. A `201` wants a location, an address where the new thing can be fetched, and we decided in section three that there is no such address for a user. So: it worked, nothing to show you, `204`.
 
 ### Wiring
 
@@ -573,7 +573,7 @@ builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 ```
 
-The first line is new in kind: until now the open-generic registration from ASP.NET lesson one covered every repository, and it still does, but `AuthService` asks for `IUserRepository` specifically, so that interface needs a line of its own.
+The first line is a new kind of registration. Until now, the generic registration (the one with `typeof(IRepository<>)`) covered every repository. It still does, but `AuthService` asks for an `IUserRepository`, so that interface needs a line of its own.
 
 ### Does it work?
 
@@ -610,22 +610,28 @@ Register: `204 No Content`. Nothing to see, exactly as designed. Login: `200 OK`
 
 ```json
 {
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIzIiwidW5pcXVlX25hbWUiOiJzYW13aXNlIiwicm9sZSI6Im1lbWJlciIsImV4cCI6MTc5NjI5MjAwMH0.vlqMfMjC2qwgR_NGsCJG4fp-Iq3_VNeVfuRuG9YwD7A"
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIzIiwidW5pcXVlX25hbWUiOiJnb2xsZW0iLCJyb2xlIjoibWVtYmVyIiwiZXhwIjoxNzk2MjkyMDAwfQ.sCW4hV8zvI0oWC2iiuFXyt7JdmH2KY_BG2WOBPVo9dg"
 }
 ```
 
 Yours is longer, and different. That's a JSON Web Token. Before we look inside it, let's try to break the login in a few ways.
 
-> 🎓 Send Register a second time, unchanged. `409 Conflict`, "That username is taken." Now change the login's password to `potatoes` and send it: `401 Unauthorized`, "Invalid username or password." Change the username to `samwis` instead, password back to `precioussssss`: the same `401`, the same sentence. Put the username back to `gollem` and send Login once more, so the last answer is a token again. Then try to register `pippin` with the password `pip`: `400`, and the framework's message names the length rule, because the register DTO is allowed to.
+> 🎓 Try these, in this order:
+>
+> 1. Send Register a second time, unchanged: `409 Conflict`, "That username is taken."
+> 2. Change the login's password to `potatoes` and send it: `401 Unauthorized`, "Invalid username or password."
+> 3. Change the username to `gollum` instead, with the password back to `precioussssss`: the same `401`, the same sentence.
+> 4. Put the username back to `gollem` and send Login once more, so the last answer is a token again.
+> 5. Try to register `pippin` with the password `pip`: `400`, and the framework's message names the length rule, because the register DTO is allowed to.
 
-> 🎓 One more, and it's the one to remember. Register `pippin` properly, also with the password `precioussssss`, and open the `Users` table. gollem and Pippin have the same password and completely different hashes. That's the salt at work. Their rows tell an attacker nothing about each other.
+> 🎓 One more, and it's the one to remember. Register `pippin` properly, also with the password `precioussssss`, and open the `Users` table. `gollem` and `pippin` have the same password and completely different hashes. That's the salt at work. Their rows tell an attacker nothing about each other.
 
-## 5. What did we just hand out?
+## 5. The JSON Web Token
 
 Copy the token from your login response and look at it. Two dots, three parts.
 
 ```
-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9 . eyJzdWIiOiIzIiwidW5pcXVlX25hbWUiOiJz... . vlqMfMjC2qwgR_NGsCJG4fp-Iq3_VNeVfuRuG9YwD7A
+eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9 . eyJzdWIiOiIzIiwidW5pcXVlX25hbWUiOiJn... . sCW4hV8zvI0oWC2iiuFXyt7JdmH2KY_BG2WOBPVo9dg
              header                                  payload                                       signature
 ```
 
@@ -653,17 +659,21 @@ The names are the ones we wrote in `TokenService`, and they're short on purpose:
 
 Those two parts are base64url, which is an encoding, not encryption. Anyone holding the token can read every claim in it, no key required. So a token never carries a secret: no password, no hash, nothing you wouldn't put on a postcard. It carries facts the server is willing to state about you.
 
-What stops someone from changing those facts is the third part. The signature is a hash (the same idea as section two, wearing different clothes) of the header and the payload, mixed with the server's key. The server, and only the server, has the key, so only the server can produce a valid signature for a given payload. Change one character of the payload and the signature no longer matches. Anyone can read a token. Nobody can edit one, and nobody can make one up.
+What stops someone from changing those facts is the third part. The signature is a hash (the same idea as in section two) of the header and the payload, mixed with the server's key. Only the server has the key, so only the server can make a valid signature for a payload. Change one character of the payload and the signature no longer matches.
 
-jwt.io shows "Invalid Signature" under your token, by the way. Nothing is wrong with the token: jwt.io doesn't have our key, so it cannot check the signature.
+_Anyone can read a token. Nobody can edit one, and nobody can make one up._
 
-That's the whole trick, and it explains a few things about how the rest of this works.
+Note: jwt.io shows "Invalid Signature" under your token. Nothing is wrong with the token. jwt.io doesn't have our key, so it cannot check the signature.
 
-The server remembers nothing. There's no table of who's logged in, no session, no lookup. Every request brings its own proof, and checking it is arithmetic. That is what "stateless" means when people say it about APIs, and it is why the server cannot log you out: logging out is the client forgetting the token, and it's next lesson's job.
+### What this means for the server
 
-And the flip side. Because the server keeps no list, a token cannot be cancelled. Whoever holds it is you, as far as the API is concerned, until `exp` passes. That is why a lifetime is short, and why where the browser keeps the token is a security decision and not a storage detail. Both of those are next lesson too, where they belong, next to the attack that makes them matter.
+The server doesn't have to remember anything. There's no table of who's logged in, no session, no lookup. Every request brings its own proof, and the server only has to check the signature. This is what people mean when they call an API _stateless_.
 
-## 6. Locking the doors
+It's also why the server cannot log you out. Logging out is the client forgetting the token, and we build that next lesson.
+
+But there's a downside. Because the server keeps no list, a token cannot be cancelled. Whoever has the token is you, as far as the API is concerned, until `exp` passes. That's why a token only lives for a short time, and why it matters where the browser keeps it. More about that next lesson.
+
+## 6. Protecting the endpoints
 
 We have a way to make tokens. Now the API has to demand them. That's the package (that we installed in section 4) doing its other job: it reads the `Authorization` header off every request, checks the signature and the expiry, and if both hold, turns the claims back into a user the rest of the pipeline can see.
 
@@ -692,18 +702,22 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization();
 ```
 
-> 🎓 And fill the middleware slot. Two lines, in this order, between `app.UseCors()` and `app.MapControllers()`:
+> 🎓 And add the middleware. Two lines, in this order, between `app.UseCors()` and `app.MapControllers()`:
 
 ```csharp
 app.UseAuthentication();
 app.UseAuthorization();
 ```
 
-The registration says: expect bearer tokens, and check them with this key. `ValidateIssuerSigningKey` is the signature check from section five. The lifetime check is on by default, so an expired token is refused without another line. Issuer and audience are switched off, and that's a real decision, not laziness: those two matter when one service makes tokens that another service consumes, and here one API issues its own tokens and checks its own tokens. Next lesson names them, with the other production hardening, so you know what you'd add and when.
+About the new stuff:
 
-The two middleware lines are the two stations from the diagram in section one, and the order is not optional. Authentication first, because it's the one that works out who's asking. Authorization second, because it decides what that person may do, and it cannot decide anything about nobody.
+- `AddAuthentication(...)` with `AddJwtBearer(...)` says: expect bearer tokens, and check them with this key.
+- `ValidateIssuerSigningKey` is the signature check from section five.
+- The expiry is checked by default, so an expired token is refused without another line.
+- `ValidateIssuer` and `ValidateAudience` are switched off. Those two are important when one service makes tokens and another service checks them. Here, one API makes and checks its own tokens. We come back to them next lesson.
+- `app.UseAuthentication()` and `app.UseAuthorization()` are the two new steps from the diagram in section one. The order is important: authentication first, because it finds out who's asking, and authorization second, because it decides what that person may do.
 
-Nothing is protected yet, though. The middleware is in place, but no endpoint has asked for it. That's one attribute.
+Nothing is protected yet, though. The middleware is in place, but no endpoint asks for it. We do that with an attribute.
 
 > 🎓 Add `[Authorize]` to the three data controllers, above `[ApiController]`, with its `using`. `ProductsController` first:
 
@@ -724,11 +738,15 @@ public class ProductsController : ControllerBase
 
 > 🎓 Restart the backend (press Ctrl+R in the `dotnet watch` terminal, so the changes in `Program.cs` take effect), then send `Get all products` from `products.rest`.
 
-`401 Unauthorized`, and an empty body. This is the other `401` in the API, and it is worth telling the two apart. The login's `401` came from our exception family, through our handler, with our sentence in it. This one comes from the middleware, before any controller runs, and it says nothing except a `WWW-Authenticate: Bearer` header, because the middleware has nothing to say to someone it doesn't know. Your whole catalog is behind a locked door now, and the key is a token.
+`401 Unauthorized`, and an empty body.
 
-So let's hand one over. The REST Client can reuse the answer of a named request, which is what the `# @name login` was for. Request names are file scoped, so a file whose requests need a token starts with its own login.
+Note: this is a different `401` than the one from the login. That one came from our own exception, through our handler, with our message in it. This one comes from the middleware, before any controller runs. It only sends a `WWW-Authenticate: Bearer` header, because the middleware has nothing to say to someone it doesn't know.
 
-> 🎓 At the top of `products.rest`, right under `@baseUrl`, add a login request. Log in as gandalf, the manager:
+From now on, every request to our catalog needs a token. So let's send one!
+
+The REST Client can reuse the answer of a named request, which is what the `# @name login` was for. A request name only works inside its own file, so every `.rest` file that needs a token starts with its own login.
+
+> 🎓 At the top of `products.rest`, right under `@baseUrl`, add a login request. Log in as `gandalf`, the manager:
 
 ```http
 ### Login
@@ -750,25 +768,29 @@ GET {{baseUrl}}/api/products
 Authorization: Bearer {{login.response.body.$.token}}
 ```
 
-`Bearer` is the scheme: it tells the server what kind of credential follows, and "bearer" means exactly what it sounds like, whoever bears this token gets in. The `{{login.response.body.$.token}}` part reaches into the login's response and pulls the token out, so you never copy-paste one.
+`Bearer` tells the server what kind of credential follows. A bearer is somebody who carries something: whoever carries this token gets in. The `{{login.response.body.$.token}}` part takes the token out of the login's response, so we never have to copy-paste one.
 
 > 🎓 Send Login, then Get all products.
 
-`200 OK`, and the products are back. The door opens for the right key.
+`200 OK`, and the products are back!
 
 > 🎓 Now go through the rest of `products.rest` and add the same header line to every request. Then do the same for `categories.rest` and `tags.rest`: a login at the top of each, the header on every request. Send one from each file to confirm.
 
-> 🎓 And one experiment, because you should see the signature earn its keep. In `Get all products`, replace the `{{login.response.body.$.token}}` with a token pasted in by hand, from your login response. Send it: `200`. Now change one character somewhere in the middle part, the payload, and send again.
+> 🎓 One more experiment, to see the signature do its job. In `Get all products`, replace the `{{login.response.body.$.token}}` with a token pasted in by hand, from your login response. Send it: `200`. Now change one character somewhere in the middle part, the payload, and send again.
 
-`401`. Chances are the payload still decodes into a perfectly plausible user if you paste it into jwt.io, and the server won't have it, because the signature was computed over the original and doesn't match this one. Or take gollem's token from `auth.rest`, change `member` to `manager` on jwt.io's JWT Encoder tab, and send the token it builds for you: the same refusal, because jwt.io signed it with its own key and only our key counts. Anyone can read a token. Nobody can edit one.
+`401`. The payload may still look fine if you paste it into jwt.io, but the server refuses it, because the signature was made for the original payload and doesn't match this one.
 
-> 🎓 Put the request back the way it was. Then start the frontend, if it isn't running, and open the React app in your browser.
+> 🎓 Now try to make yourself a manager. Take `gollem`'s token from `auth.rest`, change `member` to `manager` on jwt.io's JWT Encoder tab, and send the token it builds for you.
 
-"Request failed with status 401". The mock login sent no token, because it has never heard of one, and the API refuses it like any other stranger. This is the gap I warned you about at the top: for one lesson, the two halves are out of step. Next lesson closes it.
+The same `401`. jwt.io signed the new token with its own key, and only our key counts.
 
-## 7. The second question
+> 🎓 Put the request back the way it was. Then start the frontend, if it isn't running, open the React app in your browser, log in (any name, the mock still lets everybody in) and go to the products.
 
-Everything so far answers "who are you?". Now the one attribute that answers "may you?". Our catalog's rule is small: anyone signed in can read, add and edit products, and only a manager can delete one.
+"Request failed with status 401". The mock login doesn't send a token, so the API refuses the frontend as well. This is what I warned about at the start of this lesson. We fix it next lesson.
+
+## 7. Authorization with a role
+
+Everything so far answers "who are you?". Now the attribute that answers "are you allowed to do this?". Our catalog only has one rule: anyone who is logged in can read, add and edit products, but only a manager can delete one.
 
 > 🎓 In `ProductsController`, put a second attribute on the `Delete` action:
 
@@ -778,15 +800,26 @@ Everything so far answers "who are you?". Now the one attribute that answers "ma
 public async Task<IActionResult> Delete(int id)
 ```
 
-> 🎓 Let it restart. In `products.rest`, change the login to frodo (password `secondbreakfast`), send Login, then send `Delete a product`, pointed at any product you can spare.
+> 🎓 Let it restart. In `products.rest`, change the login to `frodo` (password `secondbreakfast`), send Login, then send `Delete a product`, with the id of any product you can miss.
 
-`403 Forbidden`. ASP.NET lesson six's table called it "I know who you are, and no". The middleware read frodo's token, knew exactly who he was, found `role: member`, and the authorization station refused. Not a `401`: frodo is authenticated fine. He just is not allowed.
+`403 Forbidden`. Remember the table with the status codes? A `403` means "I know who you are, and no". The middleware read `frodo`'s token, knew who he was, found `role: member`, and refused. It's not a `401`, because `frodo` is authenticated. He's just not allowed to do this.
 
 > 🎓 Log back in as `gandalf` and send the same delete: `204 No Content`.
 
-Follow the role's whole path once, because it's the thing to be able to explain. It started in the seed, went into the database, came out at login inside a signed token, was read back by the middleware on the delete, and was checked against the attribute. At no point did the client get a say. frodo's browser could claim to be a manager all day, the way the mock lets you claim anything, and the API would check the token and say no.
+Let's follow the role from start to finish:
 
-One thing to know for your project. `[Authorize(Roles = ...)]` covers rules of the form "only the role may call this", and most case rules are not that simple. "The owner, or the desk, may change this record" needs the caller's id and role next to the record, inside the service, where the record is. The controller reads them from the claims the middleware restored and hands them down like any other parameter:
+1. It started in the seed data, and went into the database.
+2. At login, it went into a signed token.
+3. On the delete, the middleware read it back from the token.
+4. The `[Authorize(Roles = "manager")]` attribute checked it.
+
+_The frontend was never asked what the role is._
+
+`frodo`'s browser can say that he's a manager (the mock lets you say anything), but the API only looks at the token.
+
+### Rules in your project
+
+`[Authorize(Roles = ...)]` only covers rules like "only the role may call this". Most rules in your case are not that simple. A rule like "the owner, or the role, may change this record" needs the caller's id and role inside the service, where the record is. The controller reads them from the claims and passes them to the service, like any other parameter:
 
 ```csharp
 var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
@@ -797,13 +830,13 @@ var isManager = User.IsInRole("manager");
 
 Note: the token says `sub`, and the controller asks for `ClaimTypes.NameIdentifier`. The middleware renames the short names to Microsoft's own long ones on the way in, and `ClaimTypes.NameIdentifier` is the long name for `sub`. (This is exactly the sort of thing that makes people swear at auth libraries. Now you've seen it, it won't surprise you.)
 
-The catalog has no owned records, so we don't build that rule today. Your case does, and now you know where the two facts come from and where the rule goes: in the service, fed from the token, never from the request body.
+Our catalog has no records with an owner, so we don't build a rule like that today. Your case does. The rule goes in the service, and the id and the role come from the token, _never from the request body_.
 
 ## Where this goes next
 
-The API now knows its users, keeps their passwords in a form that's worthless to a thief, hands out tokens it can verify and nobody can forge, and turns strangers away at the door. Every rule about who may do what has something solid to stand on. That's the backend half of authentication, and it is the half that has to be right.
+The API now knows its users, stores their passwords as hashes, hands out tokens that nobody can fake, and refuses everybody who doesn't have one. That's the backend part of authentication, and it's the part that has to be right.
 
-Next lesson is the browser's half, and it starts by retiring the mock from React lesson six. We''ll add a real login page that calls `api/auth/login`. Because every request already flows through the api modules and their shared plumbing, teaching them all to carry the token is a change in one place. Then the UI can start using the role, hiding the delete button from Gollem the way the API already refuses him, and the protected routes become real.
+Next lesson is the browser's half, and it starts by retiring the mock from React lesson six. We'll let the login page we already have call `api/auth/login`. Because every request already flows through the api modules and their shared plumbing, teaching them all to carry the token is a change in one place. Then the UI can start using the role, hiding the delete button from Gollem the way the API already refuses him, and the protected routes become real.
 
 ## Resources
 
@@ -811,3 +844,22 @@ Next lesson is the browser's half, and it starts by retiring the mock from React
 - jwt.io, "Introduction to JSON Web Tokens". The three parts, the claims, and the signature, with the decoder next to it. https://jwt.io/introduction
 - Microsoft's docs on JWT bearer authentication in ASP.NET Core, for the framework's own account of `AddJwtBearer` and the validation parameters. It also tells you not to make your own tokens in a real app and to use a provider, which is what the top of this lesson said. https://learn.microsoft.com/aspnet/core/security/authentication/configure-jwt-bearer-authentication
 - Have I Been Pwned, "Pwned Passwords". Type a password (an old one, please) and see how many breaches it appears in. https://haveibeenpwned.com/Passwords
+
+## Applying this to your project
+
+Authentication is team work. Build it together.
+
+The `User` entity you already have gets a `PasswordHash`, and the unique index on the username. Give every seeded user a hashed password, and write those passwords in your readme. After the migration, reset the database (drop, then update).
+
+Then the rest, following the examples in this lesson: the user repository, the token service, the auth service and its controller, the setup in `Program.cs` and the key in `appsettings.json`. The role in the token is the role from your case.
+
+After that, each of you protects your own module:
+
+- `[Authorize]` on your own controllers.
+- A login at the top of your own `.rest` files, and the token on every request.
+- The rules about who is asking, the ones that have been waiting in your backlog. A rule for the role alone is an attribute. A rule for the owner (or the role) goes in your service, as the end of section seven shows. For those refusals, the team adds a `ForbiddenException` (a `403`) to the exception family.
+- Where a request sends the id of the member in its body (who borrows, who signs up), take the id from the token instead.
+
+Check every rule from your `.rest` file twice: once as a user who is allowed, and once as a user who isn't.
+
+Your React app can't reach the API anymore until you've done next lesson's part. Plan both parts with your team.
