@@ -1,0 +1,50 @@
+@baseUrl = http://localhost:5210
+
+### Get all tags
+GET {{baseUrl}}/api/tags
+
+### Get one tag
+GET {{baseUrl}}/api/tags/1
+
+
+
+### Login
+# @name login
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "gandalf",
+  "password": "youshallnotpass"
+}
+
+### Create a tag
+POST {{baseUrl}}/api/tags
+Authorization: Bearer {{login.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "name": "Gaming"
+}
+
+### Create a duplicate tag (409)
+POST {{baseUrl}}/api/tags
+Authorization: Bearer {{login.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "name": "Gaming"
+}
+
+### Create a nameless tag (400)
+POST {{baseUrl}}/api/tags
+Authorization: Bearer {{login.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "name": ""
+}
+
+### Delete the Wireless tag
+DELETE {{baseUrl}}/api/tags/2
+Authorization: Bearer {{login.response.body.$.token}}

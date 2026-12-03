@@ -1,0 +1,20 @@
+@baseUrl = http://localhost:5210
+
+### Register
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "gollem",
+  "password": "precioussssss"
+}
+
+### Login
+# @name login
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "gollem",
+  "password": "precioussssss"
+}
